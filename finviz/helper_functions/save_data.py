@@ -2,6 +2,7 @@ import csv
 import io
 import re
 import sqlite3
+from contextlib import closing
 
 
 def create_connection(sqlite_file):
@@ -41,38 +42,38 @@ def export_to_csv(headers, data, filename=None, mode="w", newline=""):
 def export_to_db(headers, data, filename):
     """ Exports the generated table into a SQLite database into a file."""
 
-    field_list = ""
-    table_name = "screener_results"  # name of the table to be created
-    conn = create_connection(filename)
-    c = conn.cursor()
+    headers = list(headers)
+    if len(set(headers)) != len(headers):
+        raise ValueError("Duplicate screener headers cannot be distinguished in row dictionaries")
 
-    for field in headers:
-        field_cleaned = re.sub(r"[^\w\s]", "", field)
-        field_cleaned = field_cleaned.replace(" ", "")
+    columns = []
+    used = set()
+    table_name = "screener_results"  # name of the table to be created
+
+    for index, field in enumerate(headers, start=1):
+        field_cleaned = re.sub(r"\W", "", field)
         field_cleaned = field_cleaned.replace("50DHigh", "High50D")
         field_cleaned = field_cleaned.replace("50DLow", "Low50D")
         field_cleaned = field_cleaned.replace("52WHigh", "High52W")
         field_cleaned = field_cleaned.replace("52WLow", "Low52W")
-        field_list += field_cleaned + " TEXT, "
 
-    c.execute(f"CREATE TABLE IF NOT EXISTS {table_name} ({field_list[:-2]});")
+        # Punctuation can leave a blank name or make distinct headers collide.
+        base = field_cleaned or f"column_{index}"
+        name = base
+        suffix = 2
+        while name.lower() in used:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        used.add(name.lower())
+        columns.append(f'"{name}" TEXT')
 
-    inserts = ""
-    for row in data:
-
-        insert_fields = "("
-        for field, value in row.items():
-
-            insert_fields += '"' + value + '", '
-
-        inserts += insert_fields[:-2] + "), "
-
-    insert_lines = inserts[:-2]
-
-    try:
-        c.execute(f"INSERT INTO {table_name} VALUES {insert_lines};")
-    except sqlite3.Error as error:
-        print("An error has occurred", error.args[0])
-
-    conn.commit()
-    conn.close()
+    # Keep values aligned with the original headers regardless of dictionary order.
+    placeholders = ", ".join("?" for _ in headers)
+    rows = (tuple(row.get(header) for header in headers) for row in data)
+    with closing(create_connection(filename)) as conn:
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {table_name} ({', '.join(columns)});")
+        try:
+            with conn:
+                conn.executemany(f"INSERT INTO {table_name} VALUES ({placeholders});", rows)
+        except sqlite3.Error as error:
+            print("An error has occurred", error.args[0])
