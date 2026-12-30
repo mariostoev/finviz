@@ -43,6 +43,9 @@ def export_to_db(headers, data, filename):
     """ Exports the generated table into a SQLite database into a file."""
 
     headers = list(headers)
+    if len(set(headers)) != len(headers):
+        raise ValueError("Duplicate screener headers cannot be distinguished in row dictionaries")
+
     columns = []
     used = set()
     table_name = "screener_results"  # name of the table to be created
@@ -64,7 +67,7 @@ def export_to_db(headers, data, filename):
         used.add(name.lower())
         columns.append(f'"{name}" TEXT')
 
-    # Keep values aligned with the original headers, even when names repeat.
+    # Keep values aligned with the original headers regardless of dictionary order.
     placeholders = ", ".join("?" for _ in headers)
     rows = (tuple(row.get(header) for header in headers) for row in data)
     with closing(create_connection(filename)) as conn:
